@@ -51,7 +51,8 @@ namespace Appointment.Api.Migrations
                     b.HasIndex("PatientId");
 
                     b.HasIndex("SlotId")
-                        .IsUnique();
+                        .IsUnique()
+                        .HasFilter("\"Status\" <> 'Cancelled'");
 
                     b.ToTable("Appointments");
                 });

@@ -49,7 +49,8 @@ public class MedicalQueueDbContext : DbContext
 
         modelBuilder.Entity<AppointmentEntity>()
             .HasIndex(a => a.SlotId)
-            .IsUnique();
+            .IsUnique()
+            .HasFilter("\"Status\" <> 'Cancelled'");
 
         modelBuilder.Entity<QueueNumber>()
             .HasIndex(q => new { q.DoctorId, q.Number })

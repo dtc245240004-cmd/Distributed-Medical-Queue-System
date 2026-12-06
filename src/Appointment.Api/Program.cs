@@ -1,4 +1,6 @@
-﻿using Appointment.Api.Data;
+﻿using Appointment.Api.Messaging;
+using RabbitMQ.Client;
+using Appointment.Api.Data;
 using Microsoft.EntityFrameworkCore;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -16,6 +18,30 @@ builder.Services.AddDbContext<MedicalQueueDbContext>(options =>
     options.UseNpgsql(connectionString));
 
 builder.Services.AddOpenApi();
+
+// RabbitMQ configuration.
+var rabbitMqHost = builder.Configuration["RabbitMQ:Host"] ?? "localhost";
+var rabbitMqPort = builder.Configuration.GetValue<int>("RabbitMQ:Port", 5672);
+var rabbitMqUsername = builder.Configuration["RabbitMQ:Username"];
+var rabbitMqPassword = builder.Configuration["RabbitMQ:Password"];
+
+if (string.IsNullOrWhiteSpace(rabbitMqUsername) ||
+    string.IsNullOrWhiteSpace(rabbitMqPassword))
+{
+    throw new InvalidOperationException(
+        "RabbitMQ credentials are missing.");
+}
+
+builder.Services.AddSingleton<IConnectionFactory>(_ =>
+    new ConnectionFactory
+    {
+        HostName = rabbitMqHost,
+        Port = rabbitMqPort,
+        UserName = rabbitMqUsername,
+        Password = rabbitMqPassword
+    });
+
+builder.Services.AddSingleton<RabbitMqPublisher>();
 
 var app = builder.Build();
 
@@ -117,6 +143,8 @@ app.MapGet("/doctors/{id:guid}/slots", async (
 app.MapPost("/appointments", async (
     CreateAppointmentRequest request,
     MedicalQueueDbContext dbContext,
+    RabbitMqPublisher publisher,
+    ILogger<Program> logger,
     CancellationToken cancellationToken) =>
 {
     // Check patient.
@@ -184,7 +212,31 @@ app.MapPost("/appointments", async (
         await dbContext.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
 
-        return Results.Created(
+// Publish queue request after appointment is saved.
+var queueRequestPublished = true;
+
+try
+{
+    var message = new Shared.Contracts.Messages.QueueRequestMessage(
+        appointment.Id,
+        appointment.DoctorId,
+        DateTime.UtcNow
+    );
+
+    await publisher.PublishAsync(message, cancellationToken);
+}
+catch (Exception ex)
+{
+    queueRequestPublished = false;
+
+    logger.LogError(
+        ex,
+        "Failed to publish queue request for appointment {AppointmentId}",
+        appointment.Id
+    );
+}
+
+return Results.Created(
             $"/appointments/{appointment.Id}",
             new
             {
@@ -193,7 +245,8 @@ app.MapPost("/appointments", async (
                 appointment.DoctorId,
                 appointment.SlotId,
                 appointment.Status,
-                appointment.CreatedAt
+                appointment.CreatedAt,
+                QueueRequestPublished = queueRequestPublished
             });
     }
     catch (DbUpdateException)
@@ -268,6 +321,7 @@ app.MapGet("/appointments/{id:guid}", async (
 });
 
 
+
 // DELETE /appointments/{id}
 app.MapDelete("/appointments/{id:guid}", async (
     Guid id,
@@ -276,6 +330,7 @@ app.MapDelete("/appointments/{id:guid}", async (
 {
     var appointment = await dbContext.Appointments
         .Include(a => a.Slot)
+        .Include(a => a.QueueNumber)
         .FirstOrDefaultAsync(
             a => a.Id == id,
             cancellationToken);
@@ -299,6 +354,11 @@ app.MapDelete("/appointments/{id:guid}", async (
     appointment.Status = "Cancelled";
     appointment.Slot.IsBooked = false;
 
+    if (appointment.QueueNumber is not null)
+    {
+        appointment.QueueNumber.Status = "Cancelled";
+    }
+
     await dbContext.SaveChangesAsync(cancellationToken);
 
     return Results.Ok(new
@@ -308,6 +368,7 @@ app.MapDelete("/appointments/{id:guid}", async (
         Message = "Appointment cancelled successfully."
     });
 });
+
 
 
 // GET /queues/{doctorId}
