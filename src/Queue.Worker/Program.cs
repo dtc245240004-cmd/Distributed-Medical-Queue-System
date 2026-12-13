@@ -1,4 +1,4 @@
-using Appointment.Api.Data;
+﻿using Appointment.Api.Data;
 using Microsoft.EntityFrameworkCore;
 using Queue.Worker.Messaging;
 using RabbitMQ.Client;
@@ -43,6 +43,7 @@ builder.Services.AddSingleton<IConnectionFactory>(_ =>
 
 // Register messaging services.
 builder.Services.AddSingleton<QueueMessageProcessor>();
+builder.Services.AddSingleton<RabbitMqNotificationPublisher>();
 builder.Services.AddSingleton<RabbitMqConsumer>();
 
 // Register background worker.

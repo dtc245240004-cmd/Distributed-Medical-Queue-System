@@ -7,6 +7,7 @@ namespace Queue.Worker.Messaging;
 
 public sealed class QueueMessageProcessor(
     IServiceScopeFactory scopeFactory,
+    RabbitMqNotificationPublisher notificationPublisher,
     ILogger<QueueMessageProcessor> logger)
 {
     public async Task ProcessAsync(
@@ -94,5 +95,17 @@ public sealed class QueueMessageProcessor(
             queueNumber.Number,
             appointment.Id,
             doctor.Id);
+
+        // Publish the notification only after the database transaction commits.
+        var notification = new QueueAssignedMessage(
+            appointment.Id,
+            appointment.DoctorId,
+            queueNumber.Number,
+            queueNumber.Status,
+            queueNumber.CreatedAt);
+
+        await notificationPublisher.PublishAsync(
+            notification,
+            cancellationToken);
     }
 }

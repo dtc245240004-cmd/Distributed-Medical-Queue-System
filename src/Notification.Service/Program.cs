@@ -1,41 +1,54 @@
+﻿using Notification.Service.Hubs;
+using Notification.Service.Messaging;
+using RabbitMQ.Client;
+
 var builder = WebApplication.CreateBuilder(args);
 
-// Add services to the container.
-// Learn more about configuring OpenAPI at https://aka.ms/aspnet/openapi
+// OpenAPI.
 builder.Services.AddOpenApi();
+
+// SignalR.
+builder.Services.AddSignalR();
+
+// RabbitMQ configuration.
+var rabbitMqHost = builder.Configuration["RabbitMQ:Host"] ?? "localhost";
+var rabbitMqPort = builder.Configuration.GetValue<int>("RabbitMQ:Port", 5672);
+var rabbitMqUsername = builder.Configuration["RabbitMQ:Username"];
+var rabbitMqPassword = builder.Configuration["RabbitMQ:Password"];
+
+if (string.IsNullOrWhiteSpace(rabbitMqUsername) ||
+    string.IsNullOrWhiteSpace(rabbitMqPassword))
+{
+    throw new InvalidOperationException(
+        "RabbitMQ credentials are missing.");
+}
+
+builder.Services.AddSingleton<IConnectionFactory>(_ =>
+    new ConnectionFactory
+    {
+        HostName = rabbitMqHost,
+        Port = rabbitMqPort,
+        UserName = rabbitMqUsername,
+        Password = rabbitMqPassword
+    });
+
+// RabbitMQ notification consumer.
+builder.Services.AddHostedService<RabbitMqNotificationConsumer>();
 
 var app = builder.Build();
 
-// Configure the HTTP request pipeline.
 if (app.Environment.IsDevelopment())
 {
     app.MapOpenApi();
 }
 
-app.UseHttpsRedirection();
-
-var summaries = new[]
+app.MapGet("/health", () => Results.Ok(new
 {
-    "Freezing", "Bracing", "Chilly", "Cool", "Mild", "Warm", "Balmy", "Hot", "Sweltering", "Scorching"
-};
+    service = "Notification.Service",
+    status = "Healthy"
+}));
 
-app.MapGet("/weatherforecast", () =>
-{
-    var forecast =  Enumerable.Range(1, 5).Select(index =>
-        new WeatherForecast
-        (
-            DateOnly.FromDateTime(DateTime.Now.AddDays(index)),
-            Random.Shared.Next(-20, 55),
-            summaries[Random.Shared.Next(summaries.Length)]
-        ))
-        .ToArray();
-    return forecast;
-})
-.WithName("GetWeatherForecast");
+// SignalR endpoint.
+app.MapHub<NotificationHub>("/hubs/notifications");
 
 app.Run();
-
-record WeatherForecast(DateOnly Date, int TemperatureC, string? Summary)
-{
-    public int TemperatureF => 32 + (int)(TemperatureC / 0.5556);
-}
